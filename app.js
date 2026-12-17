@@ -5,19 +5,45 @@ const sheet = document.getElementById('sheet');
 const questions = window.OCTAVE_BANK;
 const find = new Map(questions.map(q => [q.id,q]));
 const topics = [...new Set(questions.map(q => q.theme))];
-const labels = ['Все темы','Ввод и файлы','Строки и векторы','Графики и статистика'];
-const scripts = ['', 'task1_dialog.m','task2_strings.m','task3_read_plot.m'];
+const labels = ['Все темы','Ввод и файлы','Строки и векторы','Графики и статистика','Чтение CSV','Запись статистики'];
 const modes = {ticket:'Билет', cards:'Карточки', review:'Повторение', exam:'Экзамен'};
 const storage = 'octave-lab5:practice:v1';
 const esc = x => String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const count = n => `${n} ${n%10===1 && n%100!==11?'вопрос':n%10>=2 && n%10<=4 && !(n%100>=12 && n%100<=14)?'вопроса':'вопросов'}`;
 const unique = (arr) => [...new Set(arr)];
-const init = () => ({scope:'0',grades:{},run:null});
+const init = () => ({scope:'0',grades:{},run:null,version:2,recall:{},tickets:{}});
+const DAY=86400000;
+const ticketTitle = n => `Билет № ${n}`;
+const runName = r => r.ticket?ticketTitle(r.ticket):modes[r.mode];
+const deck = n => questions.filter(q=>q.ticket===n)
+  .sort((a,b)=>parseInt(a.id.split('.')[1])-parseInt(b.id.split('.')[1])||a.id.localeCompare(b.id));
+function refreshSchedule(id,good){
+  const was=data.recall[id], now=Date.now();
+  if(!good) data.recall[id]={at:0,level:0};
+  else if(!was||was.at<=now){
+    const level=Math.min(3,(was?.level||0)+1);
+    data.recall[id]={at:now+DAY*[0,1,3,7][level],level};
+  }
+}
+function reviewSet(list){
+  return list.filter(q=>data.grades[q.id]===-1||data.recall[q.id]?.at<=Date.now());
+}
+
 let data=init(), blocked=false;
 try {
   const saved=JSON.parse(localStorage.getItem(storage));
   if (saved?.grades && typeof saved.scope==='string') {
-    data=saved;
+    data={...init(),...saved};
+if(!saved.version){
+  // Old answers referred to option indices whose meanings may have changed.
+  if(data.run?.finished)data.run=null;
+  else if(data.run){
+    data.run.answers={};
+    data.run.open=false;
+    data.run.revised=true;
+  }
+}
+
     if (data.run && !data.run.ids.every(k=>find.has(k))) data.run=null;
   }
 } catch { blocked=true; }
@@ -25,10 +51,9 @@ function save(){
   try { localStorage.setItem(storage,JSON.stringify(data)); blocked=false; }
   catch { blocked=true; }
 }
-const pool = (scope=data.scope) => questions.filter(q=>scope==='0' || scope===String(q.part) || scope==='t'+topics.indexOf(q.theme));
+const pool = (scope=data.scope) => questions.filter(q=>scope==='0' || scope===String(q.part) || (Number(scope)>3&&q.id.startsWith(scope+'.')) || scope==='t'+topics.indexOf(q.theme));
 const selected = scope => scope.startsWith('t') ? topics[Number(scope.slice(1))] : labels[+scope];
 const passed = list => list.filter(q=>data.grades[q.id]===1).length;
-const missed = list => list.filter(q=>data.grades[q.id]===-1);
 const ratio = (x,total) => Math.round(100*x/total);
 const note = () => blocked ? '<p class="notice">Браузер не разрешил сохранить прогресс. Он доступен до закрытия страницы.</p>':'';
 const icons={
@@ -81,11 +106,11 @@ function meter(x,total){
   return `<div class="track" aria-hidden="true"><div style="width:${100*x/total}%"></div></div>`;
 }
 function home(){
-  const list=pool(), done=passed(questions), errors=missed(list).length;
+  const list=pool(), done=passed(questions), errors=reviewSet(list).length;
   const r=data.run, unfinished=r&&!r.finished;
-  const resume=unfinished?`<button class="resume" data-do="resume"><span>Продолжить · ${modes[r.mode].toLowerCase()}<small>${esc(selected(r.scope))} · ${r.index+1} из ${r.ids.length}</small></span>${icon('forward')}</button>`:'';
+  const resume=unfinished?`<button class="resume" data-do="resume"><span>Продолжить · ${runName(r)}<small>${esc(selected(r.scope))} · ${r.index+1} из ${r.ids.length}</small></span>${icon('forward')}</button>`:'';
   return `<div class="landing">
-    <header>${brand()}<div class="utility"><button class="text-btn" data-do="browse">${icon('book')}Вопросы</button><button class="round" data-do="help" aria-label="Как заниматься">${icon('info')}</button></div></header>
+    <header>${brand()}<div class="utility"><button class="text-btn" data-do="browse">${icon('book')}Справочник</button><button class="round" data-do="help" aria-label="Как заниматься">${icon('info')}</button></div></header>
     ${note()}
     <div class="layout">
       <div class="heading"><h1>Подготовка<br>к защите</h1>
@@ -94,7 +119,7 @@ function home(){
       <div class="stack" role="group" aria-label="Выбор раздела">${[1,2,3].map(notebook).join('')}</div>
       <div class="actions">
         ${resume}
-        <button class="selector" data-do="topics"><span>${esc(selected(data.scope))}</span>${icon('down')}</button>
+        <div class="choose"><button class="selector" data-do="topics"><span>${esc(selected(data.scope))}</span>${icon('down')}</button><button class="catalog" data-do="catalog">${icon('list')}Билеты 1–16</button></div>
         <button class="primary start" data-do="ticket"><span>${unfinished?'Новый билет':'Начать билет'}</span><small>${count(Math.min(20,list.length))}</small>${icon('forward')}</button>
         <div class="modes">
           <button data-do="cards">${icon('cards')}Карточки</button>
@@ -110,7 +135,7 @@ function top(title,extra=''){
   return `<header class="subheader"><button class="round" data-do="home" aria-label="На главную">${icon('back')}</button><strong>${esc(title)}</strong>${extra||'<span></span>'}</header>`;
 }
 function context(q){
-  return `<div class="kicker"><span class="tag tone${q.part}">${scripts[q.part]}</span><span>№ ${q.id}</span></div>`;
+  return `<div class="kicker"><span class="tag tone${q.part}">${q.file}</span><span>№ ${q.id}</span></div>`;
 }
 function block(s){
   if(!s)return '';
@@ -118,12 +143,17 @@ function block(s){
   return '<pre><code>'+s.split(token).map((part,i)=>i%2===0?esc(part):`<span class="${part.startsWith("'")?'str':part.match(/^(while|if|end|break|else|for|return|true)$/)?'kw':'fn'}">${esc(part)}</span>`).join('')+'</code></pre>';
 }
 function solution(q){
-  const note=q.part===3&&((+q.id.split('.')[1]>=21&&+q.id.split('.')[1]<=30)||(+q.id.split('.')[1]>=73&&+q.id.split('.')[1]<=85))?
-    '<small class="source">Требования к функциям приведены по разделу 5.6.3 методички. Конкретное поведение зависит от кода функций.</small>':'';
-  return `<p class="explain">${esc(q.a)}</p>${block(q.example)}${note}`;
+  return `<p class="explain">${esc(q.a)}</p>${block(q.example)}`;
+}
+function progressDots(r){
+  return `<button class="segments" data-do="nav" aria-label="Перейти к номеру задания">${r.ids.map((id,i)=>{
+    const a=r.answers[id];
+    const state=!a?'':r.mode==='exam'?'neutral':a.good?'pass':'miss';
+    return `<span class="${state} ${i===r.index?'here':''}"></span>`;
+  }).join('')}</button>`;
 }
 function question(q){
-  return `${context(q)}<h1 class="question">${esc(q.q)}</h1>${q.src?`<details class="snippet" ${q.src.length<=165?'open':''}><summary>Фрагмент кода ${icon('down')}</summary>${block(q.src)}</details>`:''}`;
+  return `${context(q)}<h1 class="question">${esc(q.q)}</h1>${q.src?`<details class="snippet" ${q.csv||q.src.length<=185?'open':''}><summary>${q.csv?'Данные CSV':'Фрагмент кода'} ${icon('down')}</summary>${block(q.src)}</details>`:''}`;
 }
 function answerOptions(r,q,a){
   const exam=r.mode==='exam';
@@ -144,30 +174,30 @@ function quiz(){
     if (!r.open) action=button('show','Показать ответ');
     else {
       action=`<div class="pair"><button data-do="again" class="secondary">${icon('review')}Повторить</button><button data-do="known" class="primary">${icon('check')}Знаю</button></div>`;
-      feedback=`<div class="feedback" aria-live="polite"><strong>Ответ</strong>${solution(q)}</div>`;
+      feedback=`<div class="feedback" aria-live="polite"><strong>Ответ</strong><p class="key">${esc(q.options[0])}</p>${solution(q)}</div>`;
     }
   } else if(a) {
-    if(!exam) feedback=`<div class="feedback ${a.good?'ok':'bad'}" aria-live="polite"><strong>${a.good?'Верно':'Стоит повторить'}</strong>${solution(q)}</div>`;
-    action=button('next',end?(unanswered?'К пропущенному вопросу':exam?'Завершить экзамен':'Показать итог'):'Дальше');
+    if(!exam) feedback=`<div class="feedback ${a.good?'ok':'bad'}" aria-live="polite"><strong>${a.good?'Верно':'Стоит повторить'}</strong>${!a.good?`<p class="key">Верный ответ — ${esc(q.options[0])}</p>`:''}${solution(q)}</div>`;
+    action=button('next',!unanswered?(exam?'Завершить экзамен':'Показать итог'):end?'К пропущенному вопросу':'Дальше');
   }
-  return `<div class="study practice ${oral?'oral':''}">${top(modes[r.mode],`<button class="round" data-do="jump" aria-label="Номера вопросов">${icon('list')}</button>`)}
-    ${note()}<div class="step"><span>${esc(q.theme)}</span><b>${r.index+1} / ${r.ids.length}</b></div>${meter(Object.keys(r.answers).length,r.ids.length)}
-    <article>${question(q)}${oral?'':answerOptions(r,q,a)}${feedback}</article>
+  return `<div class="study practice ${oral?'oral':''}">${top(runName(r),`<button class="round" data-do="jump" aria-label="Номера вопросов">${icon('list')}</button>`)}
+    ${note()}${r.revised?'<p class="notice">Задания обновлены. Общий прогресс сохранен, ответы в этом билете нужно дать заново.</p>':''}<div class="step"><span>${esc(q.theme)}</span><b>${r.index+1} / ${r.ids.length}</b></div>${meter(Object.keys(r.answers).length,r.ids.length)}
+    ${r.ids.length<=20&&r.mode!=='cards'?progressDots(r):''}<article>${question(q)}${oral?'':answerOptions(r,q,a)}${feedback}</article>
     ${!action&&oral===false?'<div class="quiet">Выбери один ответ</div>':''}
     ${action?`<div class="bottom">${action}</div>`:''}</div>`;
 }
 function reviewRow(q,a){
   return `<details class="reviewrow">
-    <summary><span class="rowmeta">${a?`<b class="${a.good?'yes':'no'}">${a.good?'Верно':'Повторить'}</b> · `:''}${scripts[q.part]} · № ${q.id}</span>${esc(q.q)}${icon('down')}</summary>
-    ${block(q.src)}${a?.pick>0?`<p class="picked">Твой ответ — ${esc(q.options[a.pick])}</p>`:''}
-    ${a&&a.pick!=null?`<p class="key">Верный ответ — ${esc(q.options[0])}</p>`:''}${solution(q)}
+    <summary><span class="rowmeta">${a?`<b class="${a.good?'yes':'no'}">${a.good?'Верно':'Повторить'}</b> · `:''}${q.file} · № ${q.id}</span>${esc(q.q)}${icon('down')}</summary>
+    ${q.csv?'<p class="source">Данные CSV</p>':''}${block(q.src)}${a?.pick>0?`<p class="picked">Твой ответ — ${esc(q.options[a.pick])}</p>`:''}
+    <p class="key">Верный ответ — ${esc(q.options[0])}</p>${solution(q)}
     </details>`;
 }
 function result(){
   const r=data.run, done=r.ids.filter(id=>r.answers[id]), correct=done.filter(id=>r.answers[id].good).length;
   const part=done.length<r.ids.length;
   return `<div class="study">${top('Результат')}<section class="summary">
-    <p>${esc(selected(r.scope))} · ${modes[r.mode]}</p><h1>${correct} из ${done.length}</h1>
+    <p>${esc(selected(r.scope))} · ${runName(r)}</p><h1>${correct} из ${done.length}</h1>
     <p>${r.mode==='cards'?'Отмечено как знакомые':'Правильных ответов'} · ${ratio(correct,done.length)}%</p>
     ${part?`<p>Без ответа — ${r.ids.length-done.length}. Они не повлияли на результат.</p>`:''}
     ${done.length>correct?`<button data-do="retry" class="primary">Повторить ошибки (${done.length-correct})${icon('review')}</button>`:''}
@@ -175,12 +205,12 @@ function result(){
     </section><h2>Разбор ответов</h2>${done.sort((a,b)=>Number(r.answers[a].good)-Number(r.answers[b].good)).map(id=>reviewRow(find.get(id),r.answers[id])).join('')}</div>`;
 }
 function browse(){
-  return `<div class="study">${top('Вопросы и ответы')}<div class="filters"><button class="selector" data-do="topics">${esc(selected(data.scope))}${icon('down')}</button>
+  return `<div class="study">${top('Справочник')}<div class="filters"><button class="selector" data-do="topics">${esc(selected(data.scope))}${icon('down')}</button>
   <input id="query" type="search" aria-label="Поиск по вопросам и ответам" placeholder="Поиск по вопросам и ответам" autocomplete="off"></div><div id="matches">${matches('')}</div></div>`;
 }
 function matches(query){
   const words=query.toLowerCase().trim().split(/\s+/);
-  const hits=pool().filter(q=>words.every(w=>[q.q,q.a,q.theme,q.src,scripts[q.part],q.id].join(' ').toLowerCase().includes(w)));
+  const hits=pool().filter(q=>words.every(w=>[q.q,q.a,q.theme,q.src,q.file,q.id].join(' ').toLowerCase().includes(w)));
   return `<p class="quiet">${hits.length?count(hits.length):'Совпадений нет. Измени запрос или выбери все темы.'}</p>`+hits.map(q=>reviewRow(q)).join('');
 }
 let screen='home';
@@ -207,27 +237,46 @@ function modal(title,content){
   if(!sheet.open)sheet.showModal();
   sheet.querySelector('.sheetbody').scrollTop=0;
 }
+function catalog(){
+  const buttons=Array.from({length:16},(_,i)=>{
+    const n=i+1,r=data.run,last=data.tickets[n];
+    const current=r&&!r.finished&&r.ticket===n;
+    const sub=current?'Продолжить':last?`${last.correct} из ${last.total}`:'20 заданий';
+    const state=current?'current':last?.correct===20?'mastered':last?'attempted':'';
+    return `<button class="ticket ${state}" data-do="${current?'resume':'fixed'}" data-id="${n}"><b>№ ${n}</b><small>${sub}</small></button>`;
+  });
+  modal('Билеты по номерам',`<p>В каждом билете 20 заданий по пяти файлам. Номера заданий постоянные, порядок ответов меняется.</p><div class="catalog-list">${buttons.join('')}</div>`);
+}
 function topicsMenu(){
   const row=s=>{
     const list=pool(s);
     return `<button class="scope" data-do="scope" data-id="${s}" aria-pressed="${s===data.scope}">${esc(selected(s))}<span>${passed(list)} / ${list.length}</span></button>`;
   };
-  modal('Выбери тему',row('0')+[1,2,3].map(n=>`<div class="group tone${n}">${row(String(n))}</div>${unique(pool(String(n)).map(q=>q.theme)).map(t=>row('t'+topics.indexOf(t))).join('')}`).join(''));
+  const sections=[1,2,3].map(n=>{
+    const group=`<div class="group tone${n}">${row(String(n))}</div>`;
+    const children=(n===3?[3,4,5]:[n]).map(k=>{
+      const list=questions.filter(q=>q.id.startsWith(k+'.'));
+      const header=k>3?`<button class="scope file" data-do="scope" data-id="${k}" aria-pressed="${data.scope===String(k)}">${list[0].file}<span>${passed(list)} / ${list.length}</span></button>`:'';
+      return header+unique(list.map(q=>q.theme)).map(t=>row('t'+topics.indexOf(t))).join('');
+    });
+    return group+children.join('');
+  });
+  modal('Выбери тему',row('0')+sections.join(''));
 }
 function numbers(){
   const r=data.run;
-  modal(modes[r.mode],`<p>${esc(selected(r.scope))}. Ответов ${Object.keys(r.answers).length} из ${r.ids.length}.</p>
+  modal(runName(r),`<p>${esc(selected(r.scope))}. Ответов ${Object.keys(r.answers).length} из ${r.ids.length}.</p>
     <button class="secondary" data-do="end" ${Object.keys(r.answers).length?'':'disabled'}>Завершить сейчас</button>
-    <div class="numbers">${r.ids.map((id,i)=>`<button data-do="number" data-id="${i}" class="${r.answers[id]?'answered':''} ${r.index===i?'current':''}" aria-label="Вопрос ${i+1}${r.answers[id]?', есть ответ':''}">${i+1}</button>`).join('')}</div>`);
+    <div class="numbers">${r.ids.map((id,i)=>`<button data-do="number" data-id="${i}" class="${!r.answers[id]?'':r.mode==='exam'?'answered':r.answers[id].good?'pass':'miss'} ${r.index===i?'current':''}" aria-label="Вопрос ${i+1}${r.answers[id]?', есть ответ':''}">${i+1}</button>`).join('')}</div>`);
 }
 function help(){
-  modal('Как заниматься',`<p>В лабораторной № 5 три скрипта. Нажми на тетрадь, чтобы выбрать скрипт. Повторное нажатие вернет все разделы. Узкую тему можно выбрать над кнопкой билета.</p>
-    <p><b>Билет.</b> До 20 вопросов. Сначала идут ошибки и новые вопросы. После ответа появится объяснение.</p>
-    <p><b>Карточки.</b> Ответь вслух, открой разбор и оцени себя. В разделе «Вопросы» можно найти любую карточку по слову или номеру.</p>
-    <p><b>Повторить.</b> Здесь собраны ошибки и карточки, которые ты отложил. Верный ответ или отметка «Знаю» засчитывает вопрос. Ошибка возвращает его на повторение.</p>
-    <p><b>Экзамен.</b> Все вопросы выбранной темы без подсказок. Можно изменить ответ, перейти к любому номеру или закончить раньше через меню справа вверху.</p>
-    <p>Прогресс сохраняется в этом браузере на этом устройстве. После очистки данных сайта он исчезнет.</p>
-    <p>Примеры относятся к GNU Octave 11.3.0. Требования к read_signal и save_stats взяты из раздела 5.6.3 методички.</p>
+  modal('Как заниматься',`<p>Выбери тетрадь или тему. В третьем разделе можно отдельно потренировать чтение CSV и запись статистики. Повторное нажатие на выбранную тетрадь вернет все темы.</p>
+    <p><b>Начать билет.</b> До 20 заданий по выбранной теме. Сначала предскажи результат, потом сравни его с вариантами. После выбора появится разбор.</p>
+    <p><b>Билеты 1–16.</b> Полный набор без повторов. Для занятия вдвоем откройте один номер. У вас совпадут задания, а варианты перемешаются.</p>
+    <p><b>Повторить.</b> Ошибки доступны сразу. В повторение добавляются похожие задания на ту же тему. После успешного ответа вопрос вернется через день, затем через три и через семь дней.</p>
+    <p><b>Карточки.</b> Ответь вслух и сверься с разбором. Верный выбор или отметка «Знаю» засчитывает задание. Ошибка снимает эту отметку.</p>
+    <p><b>Экзамен.</b> Все задания выбранной темы. Разбор откроется после завершения. До этого можно менять ответы. Меню вверху позволяет перейти к любому номеру и закончить досрочно.</p>
+    <p>Примеры относятся к GNU Octave 11.3.0. Прогресс сохраняется в этом браузере на этом устройстве. После очистки данных сайта он исчезнет.</p>
     <button class="secondary" data-do="reset">Сбросить прогресс</button>`);
 }
 function shuffle(input){
@@ -238,36 +287,57 @@ function shuffle(input){
   }
   return copy;
 }
-function start(mode,confirmed=false){
-  const old=data.run, scope=mode==='retry'?old.scope:data.scope;
+function practice(list,oral){
+  const rank=q=>data.grades[q.id]===-1?0:data.recall[q.id]?.at<=Date.now()?1:data.grades[q.id]===1?3:2;
+  const ordered=oral?list.slice():shuffle(list);
+  return ordered.sort((x,y)=>rank(x)-rank(y)).slice(0,20);
+}
+function reinforce(core,scope){
+  const ids=new Set(core.map(q=>q.id));
+  const supplements=[];
+  const candidates=pool(scope);
+  const related=[['4.15','4.16','4.17'],['4.21','4.25'],['4.22','4.23','4.31'],['4.18','4.19'],['4.7','4.9','4.10'],['5.14','5.15','5.16'],['5.19','5.20','5.23','5.27'],['5.5','5.6','5.9','5.10'],['5.21','5.22','5.24'],['2.43','2.46'],['2.65','2.66','2.67'],['1.55','1.56','1.59'],['3.51','3.52','3.53','3.54'],['1.12','1.13','1.14']];
+  for(const q of core){
+    if(ids.size>=20)break;
+    const pair=related.find(group=>group.includes(q.id));
+    const peers=shuffle(candidates.filter(p=>p.theme===q.theme&&!ids.has(p.id)));
+    const other=peers.find(p=>pair?.includes(p.id))||peers[0];
+    if(other){ids.add(other.id);supplements.push(other);}
+  }
+  return [...core,...supplements];
+}
+function start(mode,confirmed=false,ticket=0){
+  const old=data.run, scope=ticket?'0':mode==='retry'?old.scope:data.scope;
   const list=pool(scope);
-  const items=mode==='retry'?old.ids.filter(id=>old.answers[id]?.good===false).map(id=>find.get(id)):
-    mode==='review'?missed(list):list;
-  if(!items.length){
-    modal('Нет вопросов для повтора',`<p>В выбранной теме пока нет ошибок или отложенных карточек.</p><button class="primary" data-do="dismiss">Понятно</button>`);
+  let batch;
+  if(ticket)batch=deck(ticket);
+  else if(mode==='retry')batch=reinforce(old.ids.filter(id=>old.answers[id]?.good===false).map(id=>find.get(id)),scope);
+  else if(mode==='review')batch=reinforce(practice(reviewSet(list),false),scope);
+  else if(mode==='exam')batch=shuffle(list);
+  else batch=practice(list,mode==='cards');
+  if(!batch.length){
+    modal('На сегодня все',`<p>В выбранной теме нет ошибок или заданий на сегодня. Верные ответы вернутся на повторение через день, затем через три и семь дней.</p><button class="primary" data-do="dismiss">Понятно</button>`);
     return;
   }
   if(!confirmed && (mode==='exam'||old&&!old.finished)){
-    modal(mode==='exam'?'Начать экзамен?':'Начать заново?',
+    modal(mode==='exam'?'Начать экзамен?':ticket?ticketTitle(ticket):'Начать заново?',
     (mode==='exam'?`<p>${esc(selected(scope))} · ${count(list.length)}. Ответы можно менять до завершения. Разбор откроется в конце.</p>`:'')+
     (old&&!old.finished?`<p>Новый подход заменит незавершенный. ${old.mode==='exam'?'Ответы текущего экзамена будут потеряны.':'Уже выставленные оценки сохранятся.'}</p>`:'')+
-    `<button class="primary" data-do="confirm" data-id="${mode}">Начать</button><button class="secondary" data-do="dismiss">Отмена</button>`);
+    `<button class="primary" data-do="confirm" data-ticket="${ticket}" data-id="${mode}">Начать</button><button class="secondary" data-do="dismiss">Отмена</button>`);
     return;
   }
-  const rank=q=>data.grades[q.id]??0;
-  let batch=mode==='cards'?items.slice():shuffle(items);
-  if(mode==='cards'||mode==='ticket')batch.sort((x,y)=>rank(x)-rank(y));
-  if(mode!=='exam'&&mode!=='retry')batch=batch.slice(0,20);
-  data.run={mode:mode==='retry'?'review':mode,scope,ids:batch.map(q=>q.id),orders:batch.map(()=>shuffle([0,1,2])),index:0,answers:{},open:false,finished:false};
+  data.run={mode:mode==='retry'?'review':mode,scope,ticket,ids:batch.map(q=>q.id),orders:batch.map(()=>shuffle([0,1,2])),index:0,answers:{},open:false,finished:false};
   save();
   go('quiz');
 }
 function grade(id,good){
   data.grades[id]=good?1:-1;
+  refreshSchedule(id,good);
 }
 function finish(){
   const r=data.run;
   if(!Object.keys(r.answers).length)return;
+  if(r.ticket) data.tickets[r.ticket]={correct:Object.values(r.answers).filter(a=>a.good).length,total:Object.keys(r.answers).length};
   if(r.mode==='exam')for(const [id,a] of Object.entries(r.answers))grade(id,a.good);
   r.finished=true;
   save();
@@ -275,6 +345,7 @@ function finish(){
 }
 function advance(){
   const r=data.run;
+  if(Object.keys(r.answers).length===r.ids.length)return finish();
   if(r.index+1<r.ids.length)r.index++;
   else {
     const gap=r.ids.findIndex(id=>!r.answers[id]);
@@ -304,6 +375,7 @@ function answer(pick,good){
   const r=data.run,id=r.ids[r.index];
   if(r.finished||(r.mode!=='exam'&&r.answers[id]))return;
   r.answers[id]={pick,good};
+  r.revised=false;
   if(r.mode!=='exam')grade(id,good);
   save();
   if(r.mode==='cards')return advance();
@@ -321,13 +393,15 @@ document.addEventListener('click',e=>{
   const {do:act,id}=el.dataset,r=data.run;
   if(['cards','ticket','exam','review','retry'].includes(act))return start(act);
   switch(act){
-    case 'confirm':start(id,true);break;
+    case 'confirm':start(id,true,+el.dataset.ticket||0);break;
+    case 'catalog':catalog();break;
+    case 'fixed':start('ticket',false,+id);break;
     case 'dismiss':sheet.close();break;
     case 'home':go('home',true);break;
     case 'help':help();break;
     case 'browse':go('browse');break;
     case 'topics':topicsMenu();break;
-    case 'jump':numbers();break;
+    case 'nav':case 'jump':numbers();break;
     case 'number':sheet.close();r.index=Number(id);r.open=false;save();render('quiz',true);break;
     case 'section':
     case 'scope':{

@@ -205,3 +205,37 @@ body:has(dialog[open]){overflow:hidden}
   .modes button:hover{translate:0 -3px}
 }
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.choose{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px}
+.choose .selector{font-size:15px;margin:0;text-align:left;justify-content:flex-start;padding:8px 0 8px 5px}
+.choose .selector span{overflow-wrap:anywhere}
+.catalog{padding:8px 13px;border:1.5px solid #d5bdc7;border-radius:14px;font-size:14px;letter-spacing:-.02em;color:var(--ink);background:#fffaf6c9}
+.catalog .icon{width:18px}
+.catalog-list{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:16px}
+.ticket{flex-direction:column;gap:5px;border:1px solid #e8d2d3;border-radius:13px;background:var(--white);padding:13px 0}
+.ticket b{font-size:20px;letter-spacing:-.04em}
+.ticket small{font-size:11px;font-weight:500;letter-spacing:-.02em}
+.ticket.mastered,.numbers .pass{background:#d7f0dd;color:#075d41}
+.ticket.attempted{background:#ffedc2}
+.ticket.current{background:#e2d2ff}
+.numbers .miss{background:#ffd8e4;color:#981640}
+.scope.file{color:#4b2578;background:#efe6ff;border-radius:10px;padding:12px;margin-top:14px;font-weight:650}
+.segments{display:flex;width:100%;gap:3px;align-items:center;justify-content:flex-start;margin:0}
+.segments span{height:9px;min-width:0;background:#e6d5d3;border-radius:3px;width:100%}
+.segments span.pass{background:#27855f}
+.segments span.miss{background:#d93456}
+.segments span.neutral{background:#9e76dc}
+.segments span.here{outline:2px solid #3e1a50;outline-offset:1px}
+.segments+article{margin-top:5px}
+.study .track:has(+.segments){display:none}
+.option>span{white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.key,.picked{white-space:pre-wrap}
+@media(max-width:365px){
+  .landing .text-btn .icon{display:none}
+  .landing .brand{font-size:25px}
+  .landing .utility{margin-right:-4px}
+  .choose .selector{font-size:14px}
+  .catalog{padding:8px 9px;font-size:14px}
+  .catalog-list{grid-template-columns:repeat(3,1fr)}
+  .step{gap:7px}
+}
+@media(hover:hover){.ticket:hover,.catalog:hover{border-color:var(--ink)}}
